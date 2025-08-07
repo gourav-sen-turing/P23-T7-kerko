@@ -21,7 +21,6 @@ from kerko.specs import (
     FacetSpec,
     FieldSpec,
     FlatFacetSpec,
-    LanguageFacetSpec,
     LinkGroupSpec,
     PageSpec,
     RelationSpec,
@@ -635,14 +634,7 @@ class Composer:
                         )
                     )
                 elif facet_type == "language":
-                    self.add_facet(
-                        LanguageFacetSpec(
-                            key=f"facet_{facet_key}",
-                            title=facet_config.get("title") or _("Language"),
-                            missing_label=None,  # TODO:config: Allow in config.
-                            **kwargs,
-                        )
-                    )
+                    pass
                 elif facet_type == "link":
                     self.add_facet(
                         FlatFacetSpec(

@@ -484,32 +484,6 @@ class TreeFacetSpec(FacetSpec):
         return self.sort_tree(tree)
 
 
-class LanguageFacetSpec(FlatFacetSpec):
-    """
-    Specifies a facet based on the Zotero language field.
-    """
-
-    def __init__(
-        self, *, values_separator_re=";", normalize=True, locale="en", allow_invalid=True, **kwargs
-    ):
-        # Provide some convenient defaults for this type of facet.
-        kwargs.setdefault("field_type", ID(stored=True))
-        kwargs.setdefault("filter_key", "lang")
-        kwargs.setdefault(
-            "extractor",
-            extractors.LanguageExtractor(
-                values_separator_re=values_separator_re,
-                normalize=normalize,
-                locale=locale,
-                allow_invalid=allow_invalid,
-            ),
-        )
-        kwargs.setdefault("codec", codecs.LabelFacetCodec(label_separator=" "))
-        kwargs.setdefault("allow_overlap", True)
-        kwargs.setdefault("query_class", Prefix)
-        super().__init__(**kwargs)
-
-
 class CollectionFacetSpec(TreeFacetSpec):
     """
     Specifies a facet based on a top-level Zotero collection.
