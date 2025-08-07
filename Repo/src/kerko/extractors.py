@@ -10,6 +10,7 @@ from collections.abc import Iterable
 from datetime import datetime
 
 import pycountry
+from babel import Locale
 from flask import current_app
 from markupsafe import Markup
 
@@ -763,3 +764,193 @@ class SortDateExtractor(Extractor):
         parsed_date = item.get("meta", {}).get("parsedDate", "")
         year, month, day = parse_partial_date(parsed_date)
         return int(f"{year:04d}{month:02d}{day:02d}")
+
+
+class LanguageExtractor(Extractor):
+    """Extract and normalize language values from items."""
+
+    def __init__(
+        self,
+        *,
+        locale=None,
+        values_separator_re=";",
+        allow_invalid=True,
+        normalize=True,
+        normalize_invalid=None,
+        encode=encode_multiple,
+        **kwargs,
+    ):
+        """
+        Initialize the extractor.
+
+        :param str locale: Locale to use for translating language names. If None,
+            language names will be in English.
+
+        :param str values_separator_re: Regular expression pattern for splitting
+            multiple language values. Defaults to semicolon.
+
+        :param bool allow_invalid: If True (default), unknown language codes/names
+            will be included in results. If False, they will be filtered out.
+
+        :param bool normalize: If True (default), normalize language codes to
+            ISO 639-3 alpha-3 format and language names to their standard form.
+
+        :param callable normalize_invalid: Optional function to normalize unknown
+            language values. Takes a string and returns a normalized string.
+
+        :param callable encode: Function that can encode a value using a FieldSpec.
+        """
+        super().__init__(encode=encode, **kwargs)
+        self.locale = locale
+        self.values_separator_re = re.compile(values_separator_re)
+        self.allow_invalid = allow_invalid
+        self.normalize = normalize
+        self.normalize_invalid = normalize_invalid
+
+    def _get_language_by_code(self, code):
+        """Try to find a language by various ISO 639 code formats."""
+        if not code:
+            return None
+
+        # Try different lookup methods
+        try:
+            # Try alpha-2 (e.g., 'en')
+            lang = pycountry.languages.get(alpha_2=code.lower())
+            if lang:
+                return lang
+        except (KeyError, AttributeError):
+            pass
+
+        try:
+            # Try alpha-3 (e.g., 'eng')
+            lang = pycountry.languages.get(alpha_3=code.lower())
+            if lang:
+                return lang
+        except (KeyError, AttributeError):
+            pass
+
+        try:
+            # Try bibliographic code (e.g., 'fre' for French)
+            lang = pycountry.languages.get(bibliographic=code.lower())
+            if lang:
+                return lang
+        except (KeyError, AttributeError):
+            pass
+
+        return None
+
+    def _get_language_by_name(self, name):
+        """Try to find a language by its name."""
+        if not name:
+            return None
+
+        # Try exact name match (case-insensitive)
+        for lang in pycountry.languages:
+            if lang.name.lower() == name.lower():
+                return lang
+
+        return None
+
+    def _get_translated_name(self, lang, locale_str):
+        """Get the translated name of a language."""
+        if not locale_str or not lang:
+            return None
+
+        try:
+            # Parse the locale string (handle both 'fr' and 'fr-FR' formats)
+            locale_parts = locale_str.replace('-', '_').split('_')
+            if len(locale_parts) == 1:
+                locale_obj = Locale(locale_parts[0])
+            else:
+                locale_obj = Locale(locale_parts[0], locale_parts[1])
+
+            # Babel uses alpha-2 codes, so try that first
+            translated = None
+            if hasattr(lang, 'alpha_2'):
+                translated = locale_obj.languages.get(lang.alpha_2)
+
+            # If no translation found and we have alpha-3, try that
+            if not translated and hasattr(lang, 'alpha_3'):
+                translated = locale_obj.languages.get(lang.alpha_3)
+
+            # Capitalize the first letter to match expected format
+            return translated.capitalize() if translated else None
+        except:
+            return None
+
+    def _process_language_value(self, value):
+        """
+        Process a single language value.
+
+        Returns a tuple of (code, label) or None if the value should be skipped.
+        """
+        value = value.strip()
+        if not value:
+            return None
+
+        # Handle language codes with area suffixes (e.g., 'en-US')
+        base_code = value.split('-')[0] if '-' in value else value
+
+        # Try to find language by code first
+        lang = self._get_language_by_code(base_code)
+
+        # If not found, try by name
+        if not lang:
+            lang = self._get_language_by_name(value)
+
+        if lang:
+            # Found a valid language
+            if self.normalize:
+                # Always use alpha-3 code as the normalized form
+                code = lang.alpha_3
+                # Get the language name with translation if locale is specified
+                if self.locale:
+                    translated_name = self._get_translated_name(lang, self.locale)
+                    label = translated_name if translated_name else lang.name
+                else:
+                    label = lang.name
+            else:
+                # Return the original value as both code and label
+                code = value
+                label = value
+            return (code, label)
+        else:
+            # Unknown language
+            if not self.allow_invalid:
+                return None
+
+            if self.normalize:
+                # Normalize unknown values to lowercase
+                code = value.lower()
+                # Apply custom normalization if provided
+                if self.normalize_invalid:
+                    label = self.normalize_invalid(value)
+                else:
+                    # Capitalize first letter for display
+                    label = value.capitalize()
+            else:
+                code = value
+                label = value
+
+            return (code, label)
+
+    def extract(self, item, library_context, spec):  # noqa: ARG002
+        """Extract language values from the item."""
+        language_field = item.get("data", {}).get("language", "")
+        if not language_field or not language_field.strip():
+            return None
+
+        # Split multiple languages
+        language_values = self.values_separator_re.split(language_field)
+
+        # Process each language value
+        results = []
+        seen_codes = set()  # Track seen codes to avoid duplicates
+
+        for value in language_values:
+            processed = self._process_language_value(value)
+            if processed and processed[0] not in seen_codes:
+                results.append(processed)
+                seen_codes.add(processed[0])
+
+        return results if results else None
