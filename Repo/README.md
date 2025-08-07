@@ -217,3 +217,136 @@ Please refer to the [documentation][Kerko_documentation] for more details.
 [Zotero_export]: https://www.zotero.org/support/dev/web_api/v3/basics#export_formats
 [Zotero_schema]: https://api.zotero.org/schema
 [Zotero_styles]: https://www.zotero.org/styles/
+
+
+# Turn 1: Model A response
+
+## Overview
+
+Based on the test cases and repository analysis, here's what needs to be implemented for the Language facet feature in Kerko:
+
+## Key Components to Implement
+
+### 1. LanguageExtractor Class (in `extractors.py`)
+
+The `LanguageExtractor` needs to:
+
+- Extract language values from the Zotero item's `data.language` field
+- Support multiple languages separated by configurable separators (default: `;`)
+- Normalize language values to ISO 639-3 codes
+- Support translation of language names based on locale
+- Handle both valid ISO language codes and unknown/custom language values
+
+#### Key Features Based on Tests:
+
+1. **Language Code Recognition**:
+   - Support ISO 639-2 (2-letter codes like 'en')
+   - Support ISO 639-3 (3-letter codes like 'eng')
+   - Support bibliographic codes (like 'fre' for French)
+   - Support language names (like 'English', 'French')
+   - Case-insensitive matching
+   - Handle language codes with area suffixes (e.g., 'en-US')
+
+2. **Normalization**:
+   - Always normalize to ISO 639-3 alpha-3 codes (e.g., 'en' → 'eng', 'fre' → 'fra')
+   - For unknown languages, normalize to lowercase (e.g., 'Newspeak' → 'newspeak')
+   - Optional `normalize` parameter to disable normalization
+   - Optional `normalize_invalid` function to customize normalization of unknown languages
+
+3. **Translation**:
+   - Support `locale` parameter to translate language names
+   - Use Babel for translations (e.g., 'eng' → 'Anglais' in French locale)
+   - Fall back to English names for invalid locales
+
+4. **Multiple Languages**:
+   - Support configurable separator regex (`values_separator_re`, default: `;`)
+   - Handle duplicates (return each language only once)
+   - Trim whitespace around values
+
+5. **Filtering**:
+   - Optional `allow_invalid` parameter (default: True)
+   - When False, skip unknown/invalid language codes
+
+6. **Return Format**:
+   - Return list of tuples: `[(code, label), ...]`
+   - Return `None` for empty/whitespace-only input
+   - Each tuple contains normalized code and display label
+
+### 2. LanguageFacetSpec Class (likely in `specs.py` or inline in `composer.py`)
+
+Following the pattern of other facets:
+- Extend `FlatFacetSpec` (similar to tags facet)
+- Use appropriate codec for encoding/decoding values
+- Configure title, filter_key, and other facet properties
+
+### 3. Configuration Updates
+
+In `composer.py`'s `init_facets` method:
+- Add a new facet type 'language'
+- Configure with `LanguageExtractor`
+- Set appropriate default title (translatable)
+
+### 4. Dependencies
+
+The implementation will use:
+- `pycountry` - For ISO language code lookups and validation
+- `babel` - For translating language names into different locales
+- `flask_babel.get_locale()` - To get current locale in Flask context
+
+## Implementation Approach
+
+### Step 1: Create LanguageExtractor
+
+```python
+class LanguageExtractor(Extractor):
+    def __init__(self, *, locale=None, values_separator_re=";",
+                 allow_invalid=True, normalize=True,
+                 normalize_invalid=None, **kwargs):
+        # Initialize with configuration options
+
+    def extract(self, item, library_context, spec):
+        # 1. Get language value from item['data']['language']
+        # 2. Split by separator
+        # 3. Process each language:
+        #    - Try to identify via pycountry
+        #    - Normalize to ISO 639-3
+        #    - Get translated name via babel
+        # 4. Return list of (code, label) tuples or None
+```
+
+### Step 2: Add Language Facet Type in composer.py
+
+```python
+elif facet_type == "language":
+    self.add_facet(
+        FlatFacetSpec(
+            key=f"facet_{facet_key}",
+            field_type=ID(stored=True),
+            extractor=extractors.LanguageExtractor(),
+            codec=codecs.BaseFacetCodec(),
+            title=facet_config.get("title") or _("Language"),
+            missing_label=None,
+            allow_overlap=True,
+            query_class=Term,
+            **kwargs,
+        )
+    )
+```
+
+### Step 3: Update Documentation
+
+- Add language facet to configuration documentation
+- Document the normalization behavior
+- Explain locale-based translation feature
+
+## Test-Driven Implementation Strategy
+
+The tests provide comprehensive coverage of:
+1. Basic functionality (empty, single values)
+2. ISO code variations (alpha-2, alpha-3, bibliographic)
+3. Language name recognition
+4. Translation support
+5. Multiple language handling
+6. Edge cases (duplicates, invalid values, custom normalization)
+
+The implementation should be developed to pass all these test cases, ensuring robust language handling that matches the expected behavior.
