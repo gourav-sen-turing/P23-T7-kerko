@@ -763,3 +763,156 @@ class SortDateExtractor(Extractor):
         parsed_date = item.get("meta", {}).get("parsedDate", "")
         year, month, day = parse_partial_date(parsed_date)
         return int(f"{year:04d}{month:02d}{day:02d}")
+
+
+class LanguageExtractor(Extractor):
+    """Extract and normalize language values from Zotero items."""
+
+    def __init__(
+        self,
+        *,
+        locale=None,
+        values_separator_re=";",
+        allow_invalid=True,
+        normalize=True,
+        normalize_invalid=None,
+        encode=encode_multiple,
+        **kwargs,
+    ):
+        """
+        Initialize the language extractor.
+
+        :param str locale: Locale to use for translating language names. If None,
+            uses English names.
+
+        :param str values_separator_re: Regular expression pattern for splitting
+            multiple language values. Defaults to semicolon.
+
+        :param bool allow_invalid: If True (default), include languages that
+            cannot be identified as valid ISO 639 codes. If False, skip them.
+
+        :param bool normalize: If True (default), normalize language codes to
+            ISO 639-3 and return tuples of (code, name). If False, return raw
+            values as tuples of (value, value).
+
+        :param callable normalize_invalid: Optional function to normalize unknown
+            language values. If not provided, the original value is used as the name.
+        """
+        super().__init__(encode=encode, **kwargs)
+        self.locale = locale
+        self.values_separator_re = re.compile(values_separator_re)
+        self.allow_invalid = allow_invalid
+        self.normalize = normalize
+        self.normalize_invalid = normalize_invalid
+
+    def extract(self, item, library_context, spec):  # noqa: ARG002
+        """Extract language values from the item."""
+        language_field = item.get("data", {}).get("language", "").strip()
+        if not language_field:
+            return None
+
+        # Split by separator and clean values
+        raw_values = [v.strip() for v in self.values_separator_re.split(language_field)]
+        raw_values = [v for v in raw_values if v]  # Remove empty strings
+
+        if not raw_values:
+            return None
+
+        if not self.normalize:
+            # Return raw values without normalization
+            seen = set()
+            results = []
+            for value in raw_values:
+                if value not in seen:
+                    seen.add(value)
+                    results.append((value, value))
+            return results if results else None
+
+        # Normalize values
+        results = []
+        seen_codes = set()
+
+        for value in raw_values:
+            code, name = self._normalize_language(value)
+
+            if code is None and not self.allow_invalid:
+                continue  # Skip invalid languages
+
+            if code is None and self.normalize_invalid:
+                # Apply custom normalization to invalid values
+                code = value.lower()
+                name = self.normalize_invalid(value)
+            elif code is None:
+                # Use original value with lowercase code but preserve name case
+                code = value.lower()
+                name = value
+
+            # Avoid duplicates
+            if code not in seen_codes:
+                seen_codes.add(code)
+                results.append((code, name))
+
+        return results if results else None
+
+    def _normalize_language(self, value):
+        """
+        Normalize a language value to ISO 639-3 code and name.
+
+        :param str value: Language code or name to normalize.
+        :return tuple: (code, name) or (None, None) if not found.
+        """
+        # Remove area suffix if present (e.g., 'en-US' -> 'en')
+        base_value = value.split('-')[0].strip()
+
+        # Try to find language in pycountry
+        language = None
+
+        # Try as ISO 639-2 (alpha_2)
+        try:
+            language = pycountry.languages.get(alpha_2=base_value.lower())
+        except (KeyError, AttributeError):
+            pass
+
+        # Try as ISO 639-3 (alpha_3)
+        if not language:
+            try:
+                language = pycountry.languages.get(alpha_3=base_value.lower())
+            except (KeyError, AttributeError):
+                pass
+
+        # Try as bibliographic code
+        if not language:
+            try:
+                language = pycountry.languages.get(bibliographic=base_value.lower())
+            except (KeyError, AttributeError):
+                pass
+
+        # Try as language name (case insensitive)
+        if not language:
+            for lang in pycountry.languages:
+                if lang.name.lower() == base_value.lower():
+                    language = lang
+                    break
+
+        if language:
+            # Get the ISO 639-3 code
+            code = language.alpha_3
+
+            # Get translated name if locale is specified
+            if self.locale:
+                try:
+                    from babel import Locale
+                    babel_locale = Locale.parse(self.locale.replace('-', '_'))
+                    name = babel_locale.languages.get(language.alpha_2 or code, language.name)
+                    # Capitalize first letter to match expected format
+                    if name and name[0].islower():
+                        name = name[0].upper() + name[1:]
+                except Exception:
+                    # Fall back to English name
+                    name = language.name
+            else:
+                name = language.name
+
+            return code, name
+
+        return None, None
