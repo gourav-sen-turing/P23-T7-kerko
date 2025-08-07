@@ -843,9 +843,10 @@ class LanguageExtractor(Extractor):
                 code = value.lower()
                 name = self.normalize_invalid(value)
             elif code is None:
-                # Use original value with lowercase code but preserve name case
+                # Use original value with lowercase code but capitalize each part
                 code = value.lower()
-                name = value
+                # For unknown languages, capitalize each hyphen-separated part
+                name = '-'.join(part.capitalize() for part in value.split('-'))
 
             # Avoid duplicates
             if code not in seen_codes:
