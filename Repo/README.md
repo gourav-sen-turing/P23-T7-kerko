@@ -217,3 +217,74 @@ Please refer to the [documentation][Kerko_documentation] for more details.
 [Zotero_export]: https://www.zotero.org/support/dev/web_api/v3/basics#export_formats
 [Zotero_schema]: https://api.zotero.org/schema
 [Zotero_styles]: https://www.zotero.org/styles/
+
+
+# Turn 1: Model B response
+
+## Analysis of Required Functionality
+
+Based on the failing tests in `test_extractors.py`, I need to implement a `LanguageExtractor` class that:
+
+### 1. **Core Functionality**
+- Extracts language values from Zotero item's 'language' field (`item["data"]["language"]`)
+- Returns a list of tuples in the format `[(language_code, language_name), ...]`
+- Returns `None` for empty/invalid inputs
+
+### 2. **Language Code Normalization**
+- Supports ISO 639 language codes (both alpha-2 and alpha-3)
+- Normalizes language codes to ISO 639-3 format (3-letter codes)
+- Handles bibliographic codes (e.g., "fre" → "fra" for French)
+- Case-insensitive matching (e.g., "Eng" → "eng")
+- Handles language codes with area/region suffixes (e.g., "en-US" → "eng")
+
+### 3. **Language Name Resolution**
+- Converts language codes to full language names (e.g., "eng" → "English")
+- Supports language name inputs (e.g., "English" → "eng")
+- Case-insensitive name matching (e.g., "ENGLISH" → "eng")
+
+### 4. **Localization Support**
+- Translates language names based on locale parameter (e.g., "eng" → "Anglais" in French)
+- Falls back to English names for invalid locales
+
+### 5. **Multiple Language Support**
+- Splits multiple languages using configurable separators (default: semicolon)
+- Custom separator regex support via `values_separator_re` parameter
+- Removes duplicates when multiple forms of same language are provided
+
+### 6. **Invalid Language Handling**
+- For unknown languages, creates a normalized key (lowercase) and uses original as label
+- Optional `allow_invalid` parameter to filter out unknown languages
+- Optional `normalize_invalid` function to transform invalid language labels
+
+### 7. **Special Cases**
+- Handles empty strings, spaces, and separator-only inputs (returns `None`)
+- Trims whitespace from language values
+- Optional `normalize` parameter to disable normalization (returns raw values)
+
+### 8. **Integration Requirements**
+Based on the PR description, I also need to:
+- Create a `LanguageFacetSpec` class similar to existing facet specs
+- Update configuration to support the language facet
+- Make it disabled by default but configurable
+- Update documentation and changelog
+
+## Proposed Implementation Approach
+
+1. **Create `LanguageExtractor` class in `extractors.py`**
+- Inherit from `Extractor` base class
+- Use `pycountry` library for ISO 639 language code support
+- Implement language normalization and translation logic
+
+2. **Create `LanguageFacetSpec` class in `specs.py`**
+- Inherit from `FlatFacetSpec` (similar to tags facet)
+- Configure appropriate encoding/decoding for language values
+
+3. **Update `composer.py`**
+- Add language facet configuration support
+- Handle the "language" facet type case that's already stubbed
+
+4. **Configuration Updates**
+- Add language facet configuration options
+- Ensure it's disabled by default
+
+The implementation needs to handle all the test cases, particularly focusing on proper ISO 639 language code handling, localization support, and various edge cases for invalid or multiple language inputs.
